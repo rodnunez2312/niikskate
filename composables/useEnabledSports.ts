@@ -5,7 +5,7 @@ export type SportProgramId = TrainingDiscipline | 'strength'
 
 /** Every program the academy can add from the left-pane picker. `image` replaces the line icon when set. */
 export const SPORT_PROGRAMS: ReadonlyArray<{ id: SportProgramId; label: string; image?: string }> = [
-  { id: 'skateboarding', label: 'Skate' },
+  { id: 'skateboarding', label: 'Skateboarding' },
   { id: 'scooter', label: 'Scooter' },
   { id: 'rollerblading', label: 'Roller' },
   { id: 'bmx', label: 'BMX' },
