@@ -1,5 +1,19 @@
 [
   {
+    "id": 324,
+    "skill_id": "2a75de9c-3e41-41cb-8c46-0995fbf26517",
+    "skill_name": "BS 180",
+    "action": "update",
+    "changes": {
+      "video_url": {
+        "to": "https://www.instagram.com/reel/DZpdktVJJtq/?bqrl=MXBldHJoenVjMTJ5cA==",
+        "from": null
+      }
+    },
+    "changed_by": "1275a690-9bf3-4c12-91f4-d8e285a2a688",
+    "changed_at": "2026-11-19T23:22:26.545686+00:00"
+  },
+  {
     "id": 323,
     "skill_id": "c7baab6a-1434-4110-86b9-d3045172dd86",
     "skill_name": "Reloj",
