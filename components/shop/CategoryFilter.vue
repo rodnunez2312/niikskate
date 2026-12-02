@@ -27,25 +27,17 @@ const tileClass = (active: boolean) =>
     ? 'border-charcoal ring-2 ring-acid text-charcoal'
     : 'border-charcoal/15 text-charcoal hover:border-charcoal/50'
 
-/**
- * Keyed by ShopGroup.icon. The artwork is on white, same as the tile, so it
- * reads as a drawing rather than a pasted photo. Unlike the old inline SVGs it
- * cannot take a tint when selected — the border and ring carry that.
- */
-const CATEGORY_ART: Record<string, string> = {
-  skate: '/images/shop-categories/skate.jpg',
-  helmet: '/images/shop-categories/safety.jpg',
-  shirt: '/images/shop-categories/wearables.jpg',
-}
+// Tile art comes from each main category's icon (admin → Categorías). The artwork sits on
+// white, same as the tile, so the border and ring show the selection, not a tint.
 </script>
 
 <template>
   <div
-    class="grid grid-cols-3 gap-2 max-w-[15.5rem] mx-auto sm:max-w-none sm:flex sm:flex-nowrap sm:justify-center sm:gap-3"
+    class="flex flex-nowrap justify-center gap-2 sm:gap-3"
   >
     <button
       type="button"
-      class="w-full sm:shrink-0 sm:w-24 aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
+      class="flex-1 min-w-0 max-w-[5.5rem] sm:flex-none sm:w-24 sm:max-w-none aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
       :class="tileClass(showAllActive)"
       :aria-pressed="showAllActive"
       @click="emit('all')"
@@ -66,17 +58,23 @@ const CATEGORY_ART: Record<string, string> = {
       v-for="group in SHOP_GROUPS"
       :key="group.id"
       type="button"
-      class="w-full sm:shrink-0 sm:w-24 aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
+      class="flex-1 min-w-0 max-w-[5.5rem] sm:flex-none sm:w-24 sm:max-w-none aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
       :class="tileClass(isSelected(group.id))"
       :aria-pressed="isSelected(group.id)"
       @click="emit('filter', group.id)"
     >
       <img
-        :src="CATEGORY_ART[group.icon]"
+        v-if="group.iconUrl"
+        :src="group.iconUrl"
         alt=""
         aria-hidden="true"
         class="h-7 sm:h-9 w-auto max-w-full object-contain"
       />
+      <!-- No icon uploaded yet: generic tag -->
+      <svg v-else class="h-6 w-6 sm:h-8 sm:w-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+        <path stroke-linejoin="round" d="M3 12.6V4.5A1.5 1.5 0 014.5 3h8.1a1.5 1.5 0 011.06.44l7 7a1.5 1.5 0 010 2.12l-8.1 8.1a1.5 1.5 0 01-2.12 0l-7-7A1.5 1.5 0 013 12.6z" />
+        <circle cx="8" cy="8" r="1.5" />
+      </svg>
 
       <span class="mt-1.5 mb-1 w-6 sm:w-8 border-t border-current opacity-40" />
       <span class="text-[7px] sm:text-[10px] font-bold uppercase tracking-wide leading-tight text-center px-0.5">
@@ -87,7 +85,7 @@ const CATEGORY_ART: Record<string, string> = {
     <button
       v-if="showBrands"
       type="button"
-      class="w-full sm:shrink-0 sm:w-24 aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
+      class="flex-1 min-w-0 max-w-[5.5rem] sm:flex-none sm:w-24 sm:max-w-none aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors"
       :class="tileClass(Boolean(brandsActive))"
       :aria-pressed="Boolean(brandsActive)"
       @click="emit('brands')"
@@ -102,21 +100,5 @@ const CATEGORY_ART: Record<string, string> = {
       </span>
     </button>
 
-    <!-- Last tile: leaves the shop for the ramp build service. -->
-    <NuxtLink
-      to="/skateramps"
-      class="w-full sm:shrink-0 sm:w-24 aspect-square rounded-xl border bg-white flex flex-col items-center justify-center px-1 transition-colors border-charcoal/15 text-charcoal hover:border-charcoal/50"
-    >
-      <img
-        src="/images/shop-categories/ramps.jpg"
-        alt=""
-        aria-hidden="true"
-        class="h-7 sm:h-9 w-auto max-w-full object-contain"
-      />
-      <span class="mt-1.5 mb-1 w-6 sm:w-8 border-t border-current opacity-40" />
-      <span class="text-[7px] sm:text-[10px] font-bold uppercase tracking-wide leading-tight text-center px-0.5">
-        {{ es ? 'Rampas' : 'Ramps' }}
-      </span>
-    </NuxtLink>
   </div>
 </template>

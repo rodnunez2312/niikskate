@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { Product, ProductCategory } from '~/types'
-import { CATEGORY_LABELS } from '~/types'
-import { groupForProductCategory, productImageUrl } from '~/utils/shopCatalog'
+import { groupForProductCategory, productImageUrl, shopCategoryLabel } from '~/utils/shopCatalog'
 
 const props = defineProps<{
   product: Product
@@ -36,15 +35,10 @@ const CATEGORY_PILL: Record<ProductCategory, string> = {
   ramps: 'bg-teal-500/15 text-teal-950',
 }
 
-const categoryLabel = computed(() => {
-  const labels = CATEGORY_LABELS[props.product.category]
-  if (!labels) return props.product.category
-  if (props.product.category === 'merch') return es.value ? 'Para ponerse' : 'Wearables'
-  return es.value ? labels.name_es : labels.name
-})
+const categoryLabel = computed(() => shopCategoryLabel(props.product.category, es.value))
 
 const categoryPillClass = computed(
-  () => CATEGORY_PILL[props.product.category] || 'bg-charcoal/10 text-charcoal',
+  () => CATEGORY_PILL[props.product.category as ProductCategory] || 'bg-charcoal/10 text-charcoal',
 )
 </script>
 
@@ -83,22 +77,30 @@ const categoryPillClass = computed(
       </span>
     </NuxtLink>
 
-    <div class="p-4 sm:p-5 flex flex-col flex-1 border-t border-charcoal/10">
-      <p v-if="product.brand" class="text-[11px] font-bold uppercase tracking-[0.16em] text-sage-700 mb-1">
+    <div class="p-3 sm:p-5 flex flex-col flex-1 border-t border-charcoal/10">
+      <p v-if="product.brand" class="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.12em] sm:tracking-[0.16em] truncate text-sage-700 mb-1">
         {{ product.brand }}
       </p>
-      <h3 class="font-display text-base sm:text-lg font-black uppercase tracking-wide leading-snug line-clamp-2">
+      <!-- Small on phones so names fit two-up cards; full size from sm. -->
+      <h3 class="font-display text-[13px] leading-tight tracking-normal sm:text-lg sm:leading-snug sm:tracking-wide font-black uppercase line-clamp-2 break-words">
         <NuxtLink :to="`/shop/${product.id}`" class="hover:underline underline-offset-4">{{ product.name }}</NuxtLink>
       </h3>
 
-      <p class="mt-2 flex items-baseline gap-2">
-        <span class="text-lg font-black">
-          {{ product.requires_quote ? (es ? 'Cotizar' : 'Quote') : price }}
-        </span>
-        <span v-if="onSale && !product.requires_quote" class="text-sm text-charcoal/40 line-through">
-          {{ formatPrice(product.price) }}
-        </span>
-      </p>
+      <div class="mt-2 flex items-center justify-between gap-2">
+        <p class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span class="text-base sm:text-lg font-black">
+            {{ product.requires_quote ? (es ? 'Cotizar' : 'Quote') : price }}
+          </span>
+          <span v-if="onSale && !product.requires_quote" class="text-sm text-charcoal/40 line-through">
+            {{ formatPrice(product.price) }}
+          </span>
+        </p>
+        <ShopShareButton
+          :product-id="product.id"
+          :name="product.name"
+          :price-label="product.requires_quote ? undefined : price"
+        />
+      </div>
 
       <div v-if="featured" class="mt-3 flex items-center border-t border-charcoal/10 py-2.5">
         <span
@@ -146,28 +148,35 @@ const categoryPillClass = computed(
         <NuxtLink
           v-if="product.requires_quote"
           :to="`/shop/${product.id}`"
-          class="w-full inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-full border-2 border-charcoal font-black text-sm uppercase tracking-wide hover:bg-charcoal hover:text-cream transition-colors"
+          class="w-full inline-flex items-center justify-center gap-2 px-2 sm:px-4 py-2.5 sm:py-3.5 rounded-full border-2 border-charcoal font-black text-xs sm:text-sm uppercase tracking-wide hover:bg-charcoal hover:text-cream transition-colors"
         >
           {{ es ? 'Pedir cotización' : 'Request quote' }}
         </NuxtLink>
         <button
           v-else-if="!soldOut"
           type="button"
-          class="w-full inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-full font-black text-sm uppercase tracking-wide transition-colors"
+          class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-3.5 rounded-full font-black text-sm uppercase tracking-wide transition-colors"
           :class="justAdded ? 'bg-charcoal text-acid' : 'bg-acid text-charcoal hover:bg-acid-300'"
+          :aria-label="justAdded ? (es ? 'Agregado' : 'Added') : (es ? 'Agregar al carrito' : 'Add to cart')"
+          :title="justAdded ? (es ? 'Agregado' : 'Added') : (es ? 'Agregar al carrito' : 'Add to cart')"
           @click="emit('add', product)"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path v-if="justAdded" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
-            <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
+          <svg v-if="justAdded" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
           </svg>
-          {{ justAdded ? (es ? 'Agregado' : 'Added') : (es ? 'Agregar al carrito' : 'Add to cart') }}
+          <!-- Shopping cart with a plus in the basket -->
+          <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 3.5h2l2.4 11.2a1 1 0 001 .8h9.7a1 1 0 001-.76L20.5 7H5.6" />
+            <circle cx="9" cy="19.5" r="1.3" />
+            <circle cx="17" cy="19.5" r="1.3" />
+            <path stroke-linecap="round" d="M13 8.6v4.8M10.6 11h4.8" />
+          </svg>
         </button>
         <button
           v-else
           type="button"
           disabled
-          class="w-full px-4 py-3.5 rounded-full bg-cream-200 text-charcoal/40 font-black text-sm uppercase cursor-not-allowed"
+          class="w-full px-2 sm:px-4 py-2.5 sm:py-3.5 rounded-full bg-cream-200 text-charcoal/40 font-black text-xs sm:text-sm uppercase cursor-not-allowed"
         >
           {{ es ? 'Agotado' : 'Out of stock' }}
         </button>

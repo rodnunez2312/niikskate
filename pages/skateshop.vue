@@ -1,16 +1,22 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'public' })
 
-import type { Product } from '~/types'
+import type { Product, ProductCategory } from '~/types'
 import ShopBrandCarousel from '~/components/shop/BrandCarousel.vue'
 import ShopCategoryFilter from '~/components/shop/CategoryFilter.vue'
 import ShopProductCard from '~/components/shop/ProductCard.vue'
+import ShopSubcategoryPills, { type SubcategoryPill } from '~/components/shop/SubcategoryPills.vue'
 import {
   SHOP_GROUPS,
+  buildSubcategoryPills,
+  categoryInGroup,
   compareShopProducts,
+  isShopSort,
   productMatchesSearch,
   sharableLogoMap,
+  shopSortComparator,
   type ShopGroupId,
+  type ShopSort,
 } from '~/utils/shopCatalog'
 
 const route = useRoute()
@@ -18,6 +24,7 @@ const router = useRouter()
 const { products, loading, fetchProducts } = useProducts()
 const cartStore = useCartStore()
 const { language } = useI18n()
+const { load: loadCategories } = useProductCategories()
 
 const es = computed(() => language.value === 'es')
 const shopGroups = SHOP_GROUPS
@@ -27,6 +34,9 @@ const selectedFilter = ref<ShopGroupId | null>(null)
 /** Brands are browsed in the carousel; this holds the one being filtered by. */
 const selectedBrand = ref<string | null>(null)
 const brandLogos = ref<Record<string, string>>({})
+/** Subcategory pills (DB product categories); several may be on at once. */
+const selectedSubs = ref<ProductCategory[]>([])
+const sortBy = ref<ShopSort>('featured')
 
 const showAllActive = computed(
   () => !selectedBrand.value && selectedFilter.value === null,
@@ -35,26 +45,29 @@ const showAllActive = computed(
 function selectAll() {
   selectedFilter.value = null
   selectedBrand.value = null
+  selectedSubs.value = []
+}
+
+function toggleSub(id: ProductCategory) {
+  selectedSubs.value = selectedSubs.value.includes(id)
+    ? selectedSubs.value.filter(s => s !== id)
+    : [...selectedSubs.value, id]
+}
+
+function clearSubFilters() {
+  selectedSubs.value = []
+  sortBy.value = 'featured'
 }
 
 function selectBrand(name: string) {
   selectedBrand.value = name
   selectedFilter.value = null
+  selectedSubs.value = []
 }
 
 const searchQuery = ref('')
 const searchOpen = ref(false)
-const searchInput = ref<HTMLInputElement | null>(null)
 const justAddedId = ref<string | null>(null)
-
-function toggleSearch() {
-  searchOpen.value = !searchOpen.value
-  if (searchOpen.value) {
-    nextTick(() => searchInput.value?.focus())
-  } else {
-    searchQuery.value = ''
-  }
-}
 
 const client = useSupabaseClient()
 
@@ -89,22 +102,30 @@ async function loadBrandLogos() {
 }
 
 onMounted(async () => {
-  await Promise.all([fetchProducts({ in_stock: false }), loadBrandLogos()])
+  await Promise.all([fetchProducts({ in_stock: false }), loadBrandLogos(), loadCategories()])
   const raw = String(route.query.cat || '')
   if (raw.startsWith('brand:')) {
     selectedBrand.value = decodeURIComponent(raw.slice(6))
   } else if (raw && shopGroups.some(g => g.id === raw)) {
     selectedFilter.value = raw as ShopGroupId
   }
+  selectedSubs.value = String(route.query.sub || '')
+    .split(',')
+    .filter(Boolean) as ProductCategory[]
+  if (isShopSort(route.query.sort)) sortBy.value = route.query.sort
 })
 
 watch(
-  [selectedFilter, selectedBrand],
+  [selectedFilter, selectedBrand, selectedSubs, sortBy],
   () => {
     const query = { ...route.query } as Record<string, string>
     if (selectedBrand.value) query.cat = `brand:${encodeURIComponent(selectedBrand.value)}`
     else if (!selectedFilter.value) delete query.cat
     else query.cat = selectedFilter.value
+    if (selectedSubs.value.length) query.sub = selectedSubs.value.join(',')
+    else delete query.sub
+    if (sortBy.value !== 'featured') query.sort = sortBy.value
+    else delete query.sort
     router.replace({ query })
   },
 )
@@ -112,23 +133,47 @@ watch(
 function selectFilter(id: ShopGroupId) {
   selectedBrand.value = null
   selectedFilter.value = id
+  // Keep only the pills that still belong to the new tile.
+  selectedSubs.value = selectedSubs.value.filter(s => categoryInGroup(s, id))
 }
 
 function clearFilters() {
   selectedFilter.value = null
   selectedBrand.value = null
+  selectedSubs.value = []
   searchQuery.value = ''
 }
 
-function productMatchesFilters(product: Product) {
+/** Tile (group) or brand only — the pills are offered from what this leaves. */
+function productMatchesScope(product: Product) {
   if (selectedBrand.value) {
     return (product.brand || '').trim().toLowerCase() === selectedBrand.value.trim().toLowerCase()
   }
   if (!selectedFilter.value) return true
   const group = shopGroups.find(g => g.id === selectedFilter.value)
   if (!group) return true
-  return group.dbCategories.includes(product.category)
+  return categoryInGroup(product.category, group.id)
 }
+
+function productMatchesFilters(product: Product) {
+  if (!productMatchesScope(product)) return false
+  return !selectedSubs.value.length || selectedSubs.value.includes(product.category)
+}
+
+/** One pill per category that has products in the current tile/brand, in catalogue order. */
+// Products whose category was deleted only appear under "Todo", never as a pill.
+const subcategoryPills = computed((): SubcategoryPill[] =>
+  buildSubcategoryPills(products.value, productMatchesScope),
+)
+
+// Stays up while searching (the pills hide, Ordenar and the search box stay) so the
+// search box does not jump to another spot mid-typing.
+const showSubcategoryPills = computed(
+  () => !loading.value && subcategoryPills.value.length > 0,
+)
+
+/** "Todo" puts the search beside Ordenar; a tile or brand puts it beside the product count. */
+const searchBesideSort = computed(() => showAllActive.value && showSubcategoryPills.value)
 
 type BrandCard = {
   name: string
@@ -173,8 +218,10 @@ const filteredProducts = computed(() => {
     list = list.filter(p => productMatchesSearch(p, q))
   }
 
-  return [...list].sort(compareShopProducts)
+  return [...list].sort(shopSortComparator(sortBy.value))
 })
+
+const filtersNarrowed = computed(() => selectedSubs.value.length > 0 || sortBy.value !== 'featured')
 
 /**
  * The strip belongs to the shop landing view only: picking a category means the
@@ -237,7 +284,12 @@ watch(featuredProducts, async () => {
 })
 
 const showFeatured = computed(
-  () => !loading.value && showAllActive.value && !searchQuery.value.trim() && featuredProducts.value.length > 0,
+  () =>
+    !loading.value
+    && showAllActive.value
+    && !filtersNarrowed.value
+    && !searchQuery.value.trim()
+    && featuredProducts.value.length > 0,
 )
 
 const addToCart = (product: Product) => {
@@ -307,44 +359,30 @@ const cartLabel = computed(() => {
     </section>
 
     <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      <!-- Filters + compact search (lupa top-right) -->
-      <div class="relative">
-        <div class="absolute top-0 right-0 z-10 flex items-center gap-2">
-          <Transition name="search-slide">
-            <input
-              v-if="searchOpen"
-              ref="searchInput"
-              v-model="searchQuery"
-              type="search"
-              class="w-40 sm:w-56 px-3 py-1.5 rounded-full bg-white text-charcoal text-sm border border-charcoal/20 placeholder-charcoal/40 focus:outline-none focus:border-charcoal"
-              :placeholder="es ? 'Buscar…' : 'Search…'"
-              @keydown.escape="toggleSearch"
-            />
-          </Transition>
-          <button
-            type="button"
-            class="w-9 h-9 rounded-full border border-charcoal/20 bg-white text-charcoal flex items-center justify-center hover:border-charcoal hover:bg-charcoal hover:text-acid transition-colors"
-            :aria-label="es ? 'Buscar' : 'Search'"
-            :aria-expanded="searchOpen"
-            @click="toggleSearch"
-          >
-            <svg v-if="!searchOpen" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-            <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
+      <div>
+        <ShopCategoryFilter
+          :selected-filter="selectedFilter"
+          :show-all-active="showAllActive"
+          @all="selectAll"
+          @filter="selectFilter"
+        />
 
-        <div class="pt-1 pr-11 sm:pr-0">
-          <ShopCategoryFilter
-            :selected-filter="selectedFilter"
-            :show-all-active="showAllActive"
-            @all="selectAll"
-            @filter="selectFilter"
-          />
-        </div>
+        <ShopSubcategoryPills
+          v-if="showSubcategoryPills"
+          class="mt-5"
+          :pills="subcategoryPills"
+          :selected="selectedSubs"
+          :sort="sortBy"
+          :hide-pills="Boolean(searchQuery.trim())"
+          @toggle="toggleSub"
+          @clear="clearSubFilters"
+          @update:sort="sortBy = $event"
+        >
+          <!-- "Todo": search sits beside Ordenar (the featured strip comes before the grid). -->
+          <template v-if="searchBesideSort" #trailing>
+            <ShopSearchToggle v-model="searchQuery" v-model:open="searchOpen" />
+          </template>
+        </ShopSubcategoryPills>
       </div>
 
       <ShopBrandCarousel
@@ -424,13 +462,22 @@ const cartLabel = computed(() => {
         </div>
       </section>
 
-      <h2 v-if="!loading && filteredProducts.length" class="font-display text-xl sm:text-2xl font-black uppercase tracking-tight">
-        {{
-          showAllActive && !searchQuery.trim()
-            ? (es ? 'Todos los productos' : 'All products')
-            : (es ? `${filteredProducts.length} productos` : `${filteredProducts.length} products`)
-        }}
-      </h2>
+      <!-- Product count, with the search at its right when a tile or brand is picked. -->
+      <div
+        v-if="!loading && (filteredProducts.length || !searchBesideSort)"
+        class="flex items-center justify-between gap-3"
+      >
+        <h2 class="min-w-0 font-display text-xl sm:text-2xl font-black uppercase tracking-tight">
+          <template v-if="filteredProducts.length">
+            {{
+              showAllActive && !filtersNarrowed && !searchQuery.trim()
+                ? (es ? 'Todos los productos' : 'All products')
+                : (es ? `${filteredProducts.length} productos` : `${filteredProducts.length} products`)
+            }}
+          </template>
+        </h2>
+        <ShopSearchToggle v-if="!searchBesideSort" v-model="searchQuery" v-model:open="searchOpen" />
+      </div>
 
       <!-- Loading -->
       <div v-if="loading" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -496,15 +543,6 @@ const cartLabel = computed(() => {
 </template>
 
 <style scoped>
-.search-slide-enter-active,
-.search-slide-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease, width 0.2s ease;
-}
-.search-slide-enter-from,
-.search-slide-leave-to {
-  opacity: 0;
-  transform: translateX(8px);
-}
 .featured-track {
   scrollbar-width: none;
   -ms-overflow-style: none;

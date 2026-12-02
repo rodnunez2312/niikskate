@@ -7,7 +7,10 @@ export const PRODUCT_DESC_USER_SEPARATOR = '\n\n—\n\n'
 export type ProductDescriptionFields = {
   name: string
   brand?: string | null
-  category: ProductCategory
+  /** NULL when the product's category was deleted. */
+  category: ProductCategory | string | null
+  /** Spanish label for admin-added categories (built-ins fall back to CATEGORY_LABELS). */
+  categoryName?: string | null
   size?: string | null
 }
 
@@ -33,20 +36,23 @@ const CATEGORY_PITCH_ES: Record<ProductCategory, string> = {
 /** Customer-facing block built from catalog fields (Spanish). */
 export function buildAutoProductDescription(fields: ProductDescriptionFields): string {
   const name = fields.name.trim()
-  const catEs = CATEGORY_LABELS[fields.category]?.name_es ?? fields.category
+  const builtIn = fields.category ? CATEGORY_LABELS[fields.category as ProductCategory] : undefined
+  const catEs = fields.categoryName?.trim() || builtIn?.name_es || fields.category || ''
   const lines: string[] = []
 
-  lines.push(`${name} — ${catEs.toLowerCase()} en Niik Skateshop.`)
+  lines.push(catEs ? `${name} — ${catEs.toLowerCase()} en Niik Skateshop.` : `${name} en Niik Skateshop.`)
 
   const specs: string[] = []
   if (fields.brand?.trim()) specs.push(`Marca ${fields.brand.trim()}`)
   if (fields.size?.trim()) specs.push(`Medida ${fields.size.trim()}`)
-  specs.push(`Categoría ${catEs}`)
+  if (catEs) specs.push(`Categoría ${catEs}`)
   if (specs.length) {
     lines.push(specs.join(' · ') + '.')
   }
 
-  lines.push(CATEGORY_PITCH_ES[fields.category] ?? CATEGORY_LABELS[fields.category]?.description ?? '')
+  if (fields.category) {
+    lines.push(CATEGORY_PITCH_ES[fields.category as ProductCategory] ?? builtIn?.description ?? '')
+  }
 
   return lines.filter(Boolean).join('\n\n')
 }

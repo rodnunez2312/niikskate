@@ -26,14 +26,21 @@ import {
   extractUserAppendFromStoredDescription,
 } from '~/utils/productDescriptionTemplate'
 import ShopCategoryFilter from '~/components/shop/CategoryFilter.vue'
+import ShopSubcategoryPills from '~/components/shop/SubcategoryPills.vue'
+import AdminCategoryManager from '~/components/admin/CategoryManager.vue'
 import {
   SHOP_GROUPS,
+  buildSubcategoryPills,
+  categoryInGroup,
   compareShopProducts,
   groupForProductCategory,
+  shopCategoryLabel,
   productImageUrl,
   productMatchesSearch,
   sharableLogoMap,
+  shopSortComparator,
   type ShopGroupId,
+  type ShopSort,
 } from '~/utils/shopCatalog'
 
 const client = useSupabaseClient()
@@ -48,6 +55,9 @@ const products = ref<any[]>([])
 const searchQuery = ref('')
 const selectedFilter = ref<ShopGroupId | null>(null)
 const brandsMode = ref(false)
+/** Same subcategory pills + sort as the storefront. */
+const selectedSubs = ref<ProductCategory[]>([])
+const sortBy = ref<ShopSort>('featured')
 const selectedBrand = ref<string | null>(null)
 const panelOpen = ref(false)
 const bulkImportOpen = ref(false)
@@ -84,18 +94,13 @@ watch(catalogView, (view) => {
   if (import.meta.client) localStorage.setItem('niik-shop-catalog-view', view)
 })
 
+/** Table audience: Cliente = shop columns; Proveedor = adds the admin-only supplier-cost columns. */
+const tableAudience = ref<'client' | 'supplier'>('client')
+
 const shopGroups = SHOP_GROUPS
 
-const dbCategoryOptions: Array<{ id: ProductCategory; name: { en: string; es: string }; group: ShopGroupId }> = [
-  { id: 'tablas', name: { en: 'Boards', es: 'Tablas' }, group: 'skate_equip' },
-  { id: 'llantas', name: { en: 'Wheels', es: 'Llantas' }, group: 'skate_equip' },
-  { id: 'lijas', name: { en: 'Grip tape', es: 'Lijas' }, group: 'skate_equip' },
-  { id: 'ramps', name: { en: 'Ramps', es: 'Rampas' }, group: 'skate_equip' },
-  { id: 'cascos', name: { en: 'Helmets', es: 'Cascos' }, group: 'security_equip' },
-  { id: 'protecciones', name: { en: 'Pads', es: 'Protecciones' }, group: 'security_equip' },
-  { id: 'merch', name: { en: 'Apparel', es: 'Para ponerse' }, group: 'clothing' },
-  { id: 'hardware', name: { en: 'Hardware', es: 'Hardware' }, group: 'skate_equip' },
-]
+/** Editable in the table view's "Categorías" panel (product_categories table). */
+const { categories: dbCategoryOptions, load: loadCategories } = useProductCategories()
 
 const emptyForm = () => ({
   sku: '',
@@ -105,7 +110,7 @@ const emptyForm = () => ({
   size: '',
   proveedor: '',
   comentarios: '',
-  category: 'tablas' as ProductCategory,
+  category: (dbCategoryOptions.value[0]?.id || '') as ProductCategory,
   price: 0,
   stock_quantity: 0,
   is_active: true,
@@ -119,11 +124,13 @@ const autoDescriptionPreview = computed(() =>
     name: form.value.name,
     brand: form.value.brand || null,
     category: form.value.category,
+    categoryName: shopCategoryLabel(form.value.category, true),
     size: form.value.size || null,
   }),
 )
 
 onMounted(async () => {
+  void loadCategories()
   if (!user.value) {
     router.push('/auth/login?redirect=/member/admin/skate-products')
     return
@@ -257,24 +264,40 @@ function selectAll() {
   selectedFilter.value = null
   brandsMode.value = false
   selectedBrand.value = null
+  selectedSubs.value = []
+}
+
+function toggleSub(id: ProductCategory) {
+  selectedSubs.value = selectedSubs.value.includes(id)
+    ? selectedSubs.value.filter(s => s !== id)
+    : [...selectedSubs.value, id]
+}
+
+function clearSubFilters() {
+  selectedSubs.value = []
+  sortBy.value = 'featured'
 }
 
 function openBrandsMode() {
   brandsMode.value = true
   selectedBrand.value = null
   selectedFilter.value = null
+  selectedSubs.value = []
 }
 
 function selectFilter(id: ShopGroupId) {
   brandsMode.value = false
   selectedBrand.value = null
   selectedFilter.value = id
+  // Keep only the pills that still belong to the new tile.
+  selectedSubs.value = selectedSubs.value.filter(s => categoryInGroup(s, id))
 }
 
 function selectBrand(name: string) {
   selectedBrand.value = name
   brandsMode.value = false
   selectedFilter.value = null
+  selectedSubs.value = []
 }
 
 function clearBrand() {
@@ -288,7 +311,8 @@ const showAllActive = computed(
 
 const brandsTileActive = computed(() => brandsMode.value || Boolean(selectedBrand.value))
 
-function productMatchesFilters(product: any) {
+/** Tile or brand only — the pills are offered from what this leaves. */
+function productMatchesScope(product: any) {
   if (selectedBrand.value) {
     return (product.brand || '').trim().toLowerCase() === selectedBrand.value.trim().toLowerCase()
   }
@@ -296,8 +320,19 @@ function productMatchesFilters(product: any) {
   if (!selectedFilter.value) return true
   const group = shopGroups.find(g => g.id === selectedFilter.value)
   if (!group) return true
-  return group.dbCategories.includes(product.category)
+  return categoryInGroup(product.category, group.id)
 }
+
+function productMatchesFilters(product: any) {
+  if (!productMatchesScope(product)) return false
+  return !selectedSubs.value.length || selectedSubs.value.includes(product.category)
+}
+
+const subcategoryPills = computed(() => buildSubcategoryPills(products.value as any[], productMatchesScope))
+
+const showSubcategoryPills = computed(
+  () => !loading.value && !brandsMode.value && subcategoryPills.value.length > 0,
+)
 
 const filteredProducts = computed(() => {
   const q = searchQuery.value.trim()
@@ -312,7 +347,7 @@ const filteredProducts = computed(() => {
     list = list.filter((p: any) => productMatchesSearch(p, q))
   }
 
-  return [...list].sort(compareShopProducts)
+  return [...list].sort(shopSortComparator(sortBy.value))
 })
 
 const showGroupedProductSections = computed(() => {
@@ -340,7 +375,7 @@ const filteredProductSections = computed(() => {
   }
 
   for (const group of SHOP_GROUPS) {
-    const productsInGroup = rest.filter((p: any) => group.dbCategories.includes(p.category))
+    const productsInGroup = rest.filter((p: any) => categoryInGroup(p.category, group.id))
     if (!productsInGroup.length) continue
     sections.push({
       id: group.id,
@@ -403,7 +438,7 @@ function openEdit(product: any) {
     size: product.size || '',
     proveedor: product.proveedor || '',
     comentarios: product.comentarios || '',
-    category: product.category || 'tablas',
+    category: product.category || '',
     price: Number(product.price) || 0,
     stock_quantity: Number(product.stock_quantity) || 0,
     is_active: product.is_active !== false,
@@ -519,6 +554,7 @@ async function saveProduct() {
         name: form.value.name.trim(),
         brand: form.value.brand.trim() || null,
         category: form.value.category,
+        categoryName: shopCategoryLabel(form.value.category, true),
         size: form.value.size.trim() || null,
       },
       form.value.description.trim(),
@@ -532,7 +568,7 @@ async function saveProduct() {
       size: form.value.size.trim() || null,
       proveedor: form.value.proveedor.trim() || null,
       comentarios: form.value.comentarios.trim() || '',
-      category: form.value.category,
+      category: form.value.category || null,
       price: Number(form.value.price),
       stock_quantity: Number(form.value.stock_quantity) || 0,
       is_active: form.value.is_active,
@@ -614,13 +650,59 @@ async function deleteProduct(product: any) {
   }
 }
 
+/** Main category picked in the product dialog; the subcategory list follows it. */
+const formGroup = ref<ShopGroupId | null>(null)
+
+watch(() => form.value.category, (category) => {
+  const id = groupForProductCategory(category)?.id
+  if (id) formGroup.value = id
+}, { immediate: true })
+
+const formCategoryOptions = computed(() =>
+  formGroup.value
+    ? dbCategoryOptions.value.filter(c => c.shop_group === formGroup.value)
+    : dbCategoryOptions.value,
+)
+
 function onShopGroupPick(groupId: ShopGroupId) {
-  const group = shopGroups.find(g => g.id === groupId)
-  if (!group?.dbCategories.length) return
-  if (!group.dbCategories.includes(form.value.category)) {
-    form.value.category = group.defaultCategory
+  formGroup.value = groupId
+  if (!categoryInGroup(form.value.category, groupId)) {
+    // First subcategory of that main category; none yet → leave empty so they add one.
+    const first = dbCategoryOptions.value.find(c => c.shop_group === groupId)?.id
+    form.value.category = (first || '') as ProductCategory
   }
 }
+
+/** Category manager dialog: from the Productos view, or from the product dialog. */
+const categoryManagerOpen = ref(false)
+const categoryManagerForForm = ref(false)
+
+const categoryCounts = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const p of products.value as any[]) {
+    if (p.category) counts[p.category] = (counts[p.category] || 0) + 1
+  }
+  return counts
+})
+
+const formAssignTarget = computed(() =>
+  categoryManagerForForm.value
+    ? { id: editingId.value || 'new', name: form.value.name || (es.value ? 'este producto' : 'this product'), category: form.value.category || null }
+    : null,
+)
+
+function openCategoryManager(fromForm = false) {
+  categoryManagerForForm.value = fromForm
+  categoryManagerOpen.value = true
+}
+
+function onFormCategoryCreated(id: string) {
+  form.value.category = id as ProductCategory
+}
+
+watch(categoryManagerOpen, (isOpen) => {
+  if (!isOpen) categoryManagerForForm.value = false
+})
 
 function cloneBulkRows(rows: ParsedShopProductRow[]): ParsedShopProductRow[] {
   return rows.map(r => ({ ...r }))
@@ -820,6 +902,7 @@ const productPhotoUploadHint = computed(() =>
     </MemberStaffPageHeader>
     <div class="max-w-7xl mx-auto px-4 lg:px-6 py-6 space-y-6">
 
+      <div class="flex flex-wrap items-center gap-3">
       <div class="inline-flex rounded-xl border border-gray-700 p-1 bg-gray-950">
         <button
           type="button"
@@ -837,6 +920,31 @@ const productPhotoUploadHint = computed(() =>
         >
           {{ es ? 'Tabla' : 'Table' }}
         </button>
+      </div>
+
+      <div
+        v-if="catalogView === 'table'"
+        class="inline-flex rounded-xl border border-gray-700 p-1 bg-gray-950"
+        role="group"
+        :aria-label="es ? 'Columnas de la tabla' : 'Table columns'"
+      >
+        <button
+          type="button"
+          class="px-4 py-1.5 rounded-lg text-sm font-bold"
+          :class="tableAudience === 'client' ? 'bg-acid text-charcoal' : 'text-gray-400'"
+          @click="tableAudience = 'client'"
+        >
+          {{ es ? 'Cliente' : 'Client' }}
+        </button>
+        <button
+          type="button"
+          class="px-4 py-1.5 rounded-lg text-sm font-bold"
+          :class="tableAudience === 'supplier' ? 'bg-acid text-charcoal' : 'text-gray-400'"
+          @click="tableAudience = 'supplier'"
+        >
+          🔒 {{ es ? 'Proveedor' : 'Supplier' }}
+        </button>
+      </div>
       </div>
 
       <div class="grid grid-cols-3 gap-3">
@@ -870,6 +978,26 @@ const productPhotoUploadHint = computed(() =>
           @all="selectAll"
           @filter="selectFilter"
           @brands="openBrandsMode"
+        />
+        <div class="flex justify-center">
+          <button
+            type="button"
+            class="text-xs font-bold text-acid underline underline-offset-4 hover:text-white"
+            @click="openCategoryManager()"
+          >
+            {{ es ? '⚙ Categorías y subcategorías' : '⚙ Categories and subcategories' }}
+          </button>
+        </div>
+        <ShopSubcategoryPills
+          v-if="showSubcategoryPills"
+          on-dark
+          :pills="subcategoryPills"
+          :selected="selectedSubs"
+          :sort="sortBy"
+          :hide-pills="Boolean(searchQuery.trim())"
+          @toggle="toggleSub"
+          @clear="clearSubFilters"
+          @update:sort="sortBy = $event"
         />
         <p class="text-xs text-gray-500 text-center sm:text-left">
           {{
@@ -1129,8 +1257,9 @@ const productPhotoUploadHint = computed(() =>
       <AdminShopCatalogTable
         v-show="catalogView === 'table'"
         :products="products"
-        :categories="dbCategoryOptions"
+        :supplier-view="tableAudience === 'supplier'"
         @refresh="fetchProducts"
+        @edit="openEdit"
       />
     </div>
 
@@ -1371,7 +1500,7 @@ const productPhotoUploadHint = computed(() =>
                   :key="g.id"
                   type="button"
                   class="px-3 py-2 rounded-xl text-xs font-bold border transition-colors"
-                  :class="groupForCategory(form.category)?.id === g.id
+                  :class="(formGroup || groupForCategory(form.category)?.id) === g.id
                     ? 'border-gold-400 bg-gold-400/10 text-gold-400'
                     : 'border-gray-700 text-gray-400'"
                   @click="onShopGroupPick(g.id)"
@@ -1383,10 +1512,22 @@ const productPhotoUploadHint = computed(() =>
                 v-model="form.category"
                 class="w-full px-3 py-2.5 rounded-xl bg-gray-900 border border-gray-700 text-white text-sm"
               >
-                <option v-for="opt in dbCategoryOptions" :key="opt.id" :value="opt.id">
-                  {{ es ? opt.name.es : opt.name.en }}
+                <option v-if="!form.category" value="">
+                  {{ formCategoryOptions.length
+                    ? (es ? '⚠ Elige una subcategoría' : '⚠ Pick a subcategory')
+                    : (es ? '⚠ Esta categoría principal aún no tiene subcategorías' : '⚠ This main category has no subcategories yet') }}
+                </option>
+                <option v-for="opt in formCategoryOptions" :key="opt.id" :value="opt.id">
+                  {{ es ? opt.name_es : opt.name_en }}
                 </option>
               </select>
+              <button
+                type="button"
+                class="mt-1.5 text-xs font-bold text-acid underline underline-offset-4 hover:text-white"
+                @click="openCategoryManager(true)"
+              >
+                {{ es ? '＋ Nueva categoría / editar categorías' : '＋ New category / edit categories' }}
+              </button>
             </div>
 
             <div class="grid grid-cols-2 gap-3">
@@ -1487,5 +1628,13 @@ const productPhotoUploadHint = computed(() =>
         </div>
       </div>
     </Teleport>
+
+    <AdminCategoryManager
+      v-model:open="categoryManagerOpen"
+      :counts="categoryCounts"
+      :assign-to="formAssignTarget"
+      @created="onFormCategoryCreated"
+      @changed="fetchProducts"
+    />
   </div>
 </template>

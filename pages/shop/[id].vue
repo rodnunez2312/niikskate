@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Product } from '~/types'
 import { CATEGORY_LABELS } from '~/types'
+import { shopCategoryLabel } from '~/utils/shopCatalog'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,7 +26,55 @@ const quoteForm = ref({
 })
 const submittingQuote = ref(false)
 
+const { language: categoryLanguage } = useI18n()
+
+/**
+ * Link previews: WhatsApp, Facebook and Instagram read these tags from the server-rendered
+ * HTML (they do not run JavaScript), so they are fetched during SSR, not in onMounted.
+ */
+const supabase = useSupabaseClient()
+const requestUrl = useRequestURL()
+const { data: shareMeta } = await useAsyncData(`product-share-${productId}`, async () => {
+  const { data } = await supabase
+    .from('products')
+    .select('name, brand, price, sale_price, images, requires_quote')
+    .eq('id', productId)
+    .maybeSingle()
+  return data as null | {
+    name: string
+    brand: string | null
+    price: number
+    sale_price: number | null
+    images: string[] | null
+    requires_quote: boolean | null
+  }
+})
+
+const sharePrice = computed(() => {
+  const p = shareMeta.value
+  if (!p || p.requires_quote) return ''
+  const amount = p.sale_price && Number(p.sale_price) < Number(p.price) ? p.sale_price : p.price
+  return `$${Number(amount).toLocaleString('es-MX')} MXN`
+})
+
+const shareImage = computed(() =>
+  shareMeta.value?.images?.find(img => typeof img === 'string' && /^https?:\/\//i.test(img)) || undefined,
+)
+
+useSeoMeta({
+  title: () => (shareMeta.value ? `${shareMeta.value.name} · NiikSkate` : 'Skateshop · NiikSkate'),
+  ogTitle: () => shareMeta.value?.name || 'NiikSkate Skateshop',
+  ogDescription: () => [shareMeta.value?.brand, sharePrice.value, 'NiikSkate Skateshop'].filter(Boolean).join(' · '),
+  description: () => [shareMeta.value?.brand, sharePrice.value, 'NiikSkate Skateshop'].filter(Boolean).join(' · '),
+  ogImage: () => shareImage.value,
+  ogUrl: () => `${requestUrl.origin}/shop/${productId}`,
+  ogType: 'product',
+  twitterCard: 'summary_large_image',
+})
+const { load: loadCategories } = useProductCategories()
+
 onMounted(async () => {
+  void loadCategories()
   try {
     product.value = await fetchProductById(productId)
   } finally {
@@ -196,7 +245,7 @@ const discount = computed(() => {
         <!-- Category & Brand -->
         <div class="flex items-center gap-2 mb-2">
           <span class="badge bg-gray-100 text-gray-700">
-            {{ CATEGORY_LABELS[product.category]?.icon }} {{ CATEGORY_LABELS[product.category]?.name }}
+            {{ CATEGORY_LABELS[product.category]?.icon }} {{ shopCategoryLabel(product.category, categoryLanguage === 'es') }}
           </span>
           <span v-if="product.brand" class="text-sm text-yellow-600 font-medium">
             {{ product.brand }}
@@ -204,7 +253,10 @@ const discount = computed(() => {
         </div>
 
         <!-- Title -->
-        <h1 class="text-2xl font-bold text-gray-900 mb-2">{{ product.name }}</h1>
+        <div class="flex items-start justify-between gap-3 mb-2">
+          <h1 class="text-2xl font-bold text-gray-900">{{ product.name }}</h1>
+          <ShopShareButton :product-id="product.id" :name="product.name" :price-label="sharePrice || undefined" />
+        </div>
 
         <!-- Price -->
         <div class="flex items-center gap-3 mb-4">
