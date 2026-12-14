@@ -37,6 +37,7 @@ import {
   shopCategoryLabel,
   productImageUrl,
   productMatchesSearch,
+  productSizeLabel,
   sharableLogoMap,
   shopSortComparator,
   type ShopGroupId,
@@ -1213,8 +1214,19 @@ const productPhotoUploadHint = computed(() =>
                 <p class="text-[11px] text-gray-500 mt-0.5 truncate">
                   {{ es ? groupForCategory(product.category)?.title.es : groupForCategory(product.category)?.title.en }}
                   <span v-if="product.brand"> · {{ product.brand }}</span>
-                  <span v-if="product.size"> · {{ es ? 'Talla' : 'Size' }} {{ product.size }}</span>
                 </p>
+                <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span class="max-w-full truncate rounded-full bg-gold-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gold-400">
+                    {{ shopCategoryLabel(product.category, es) }}
+                  </span>
+                  <span
+                    v-if="productSizeLabel(product.size, es)"
+                    class="max-w-full truncate rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-200"
+                    :title="productSizeLabel(product.size, es)"
+                  >
+                    {{ productSizeLabel(product.size, es) }}
+                  </span>
+                </div>
                 <p v-if="product.proveedor" class="text-[11px] text-amber-200/70 truncate mt-0.5">
                   {{ es ? 'Proveedor' : 'Supplier' }}: {{ product.proveedor }}
                 </p>

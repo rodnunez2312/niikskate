@@ -274,3 +274,11 @@ export function buildSubcategoryPills<T extends { category?: string | null }>(
     .map(([id, count]) => ({ id: id as ProductCategory, count }))
     .sort((a, b) => shopCategoryOrderIndex(a.id) - shopCategoryOrderIndex(b.id))
 }
+
+/** Size pill text: the bare value, or '' when there is no real size (blank or an "N/A" import placeholder). */
+export function productSizeLabel(size: string | null | undefined, es: boolean): string {
+  const value = size?.trim() ?? ''
+  if (!value || /^(n\/?a|[-—])$/i.test(value)) return ''
+  if (/^(unitalla|one size)\.?$/i.test(value)) return es ? 'Unitalla' : 'One size'
+  return value
+}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Product, ProductCategory } from '~/types'
-import { groupForProductCategory, productImageUrl, shopCategoryLabel } from '~/utils/shopCatalog'
+import { groupForProductCategory, productImageUrl, productSizeLabel, shopCategoryLabel } from '~/utils/shopCatalog'
 
 const props = defineProps<{
   product: Product
@@ -40,6 +40,8 @@ const categoryLabel = computed(() => shopCategoryLabel(props.product.category, e
 const categoryPillClass = computed(
   () => CATEGORY_PILL[props.product.category as ProductCategory] || 'bg-charcoal/10 text-charcoal',
 )
+
+const sizeLabel = computed(() => productSizeLabel(props.product.size, es.value))
 </script>
 
 <template>
@@ -102,12 +104,19 @@ const categoryPillClass = computed(
         />
       </div>
 
-      <div v-if="featured" class="mt-3 flex items-center border-t border-charcoal/10 py-2.5">
+      <div v-if="featured" class="mt-3 flex flex-wrap items-center gap-1.5 border-t border-charcoal/10 py-2.5">
         <span
           class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
           :class="categoryPillClass"
         >
           {{ categoryLabel }}
+        </span>
+        <span
+          v-if="sizeLabel"
+          class="max-w-full truncate rounded-full bg-charcoal/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-charcoal"
+          :title="sizeLabel"
+        >
+          {{ sizeLabel }}
         </span>
       </div>
 
@@ -118,7 +127,7 @@ const categoryPillClass = computed(
           :aria-expanded="detailsOpen"
           @click="detailsOpen = !detailsOpen"
         >
-          <span class="flex items-center gap-2 min-w-0">
+          <span class="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0">
             <span class="text-sm font-semibold">{{ es ? 'Detalles' : 'Details' }}</span>
             <span
               class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide"
@@ -126,8 +135,15 @@ const categoryPillClass = computed(
             >
               {{ categoryLabel }}
             </span>
+            <span
+              v-if="sizeLabel"
+              class="max-w-full truncate rounded-full bg-charcoal/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-charcoal"
+              :title="sizeLabel"
+            >
+              {{ sizeLabel }}
+            </span>
           </span>
-          <span class="text-lg leading-none w-5 text-center" aria-hidden="true">{{ detailsOpen ? '−' : '+' }}</span>
+          <span class="shrink-0 text-lg leading-none w-5 text-center" aria-hidden="true">{{ detailsOpen ? '−' : '+' }}</span>
         </button>
         <div v-show="detailsOpen" class="pb-3 text-sm text-charcoal/70 space-y-1">
           <p v-if="product.size">
