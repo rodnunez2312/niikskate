@@ -1,5 +1,40 @@
 [
   {
+    "id": 325,
+    "skill_id": "1c9331e3-a0aa-4bf9-ac36-6cbbfce77cb6",
+    "skill_name": "Balance, body control and center of gravity",
+    "action": "insert",
+    "changes": {
+      "id": "1c9331e3-a0aa-4bf9-ac36-6cbbfce77cb6",
+      "area": "Flatground",
+      "name": "Balance, body control and center of gravity",
+      "tips": null,
+      "name_es": "Balance, body control and center of gravity",
+      "program": null,
+      "category": "iniciacion",
+      "categoria": "Level 2: Balance & Control",
+      "is_active": true,
+      "manual_id": 251,
+      "structure": "Level 2: Balance & Control",
+      "video_url": "https://www.instagram.com/p/DewV_lHFrYL/?img_index=5&fqnt=MThldTZsZDhkOWluZg==",
+      "created_at": "2026-12-14T19:06:00.194468+00:00",
+      "difficulty": "beginner",
+      "discipline": "skateboarding",
+      "sort_order": 251,
+      "trick_type": "Exercise",
+      "updated_at": "2026-12-14T19:06:00.194468+00:00",
+      "description": "Balance, body control and center of gravity",
+      "motor_skills": [
+        "Coordinación",
+        "Balance"
+      ],
+      "prerequisites": null,
+      "description_es": null
+    },
+    "changed_by": "1275a690-9bf3-4c12-91f4-d8e285a2a688",
+    "changed_at": "2026-12-14T19:06:00.194468+00:00"
+  },
+  {
     "id": 324,
     "skill_id": "2a75de9c-3e41-41cb-8c46-0995fbf26517",
     "skill_name": "BS 180",
