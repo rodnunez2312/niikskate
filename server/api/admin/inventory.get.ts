@@ -181,6 +181,9 @@ export default defineEventHandler(async (event): Promise<InventoryResponse> => {
     trackingSince = (oldest?.[0]?.first_seen_at as string) ?? null
   }
 
+  // Prices set in the app replace the Excel's, after the sync so the snapshot keeps the Excel values.
+  const appPrices = await applyAppPrices(adminClient, items)
+
   return {
     items,
     movements,
@@ -189,5 +192,22 @@ export default defineEventHandler(async (event): Promise<InventoryResponse> => {
     fetchedAt: new Date().toISOString(),
     sheets,
     synced: tracked || null,
+    appPrices,
   }
 })
+
+/** Overlay inventory_price_overrides on the lines; false when the table does not exist yet. */
+async function applyAppPrices(db: SupabaseClient, items: InventoryItem[]): Promise<boolean> {
+  const { data, error } = await db.from('inventory_price_overrides').select('item_key, price, markup, set_at')
+  if (isMissingTable(error)) return false
+  if (error) throw error
+  const byKey = new Map((data ?? []).map(row => [row.item_key as string, row]))
+  for (const item of items) {
+    const row = byKey.get(item.key)
+    if (!row || item.isShipping) continue
+    item.appPrice = { at: row.set_at, excelPrice: item.price, excelMarkup: item.markup }
+    item.price = Number(row.price)
+    item.markup = row.markup == null ? null : Number(row.markup)
+  }
+  return true
+}

@@ -6,6 +6,8 @@ import {
 import { nextNumericProductId, normalizeNumericProductId } from '~/utils/productId'
 import { SHOP_GROUPS, shopCategoryLabel, type ShopGroupId } from '~/utils/shopCatalog'
 import AdminCategoryManager from '~/components/admin/CategoryManager.vue'
+import AdminMarkupSimulator from '~/components/admin/MarkupSimulator.vue'
+import type { MarkupTarget } from '~/utils/markupSimulator'
 
 const props = defineProps<{
   products: any[]
@@ -39,7 +41,7 @@ const COLUMNS = [
   { id: 'price', es: 'Precio', en: 'Price' },
   // Proveedor view only (admin): cost lives in product_costs, readable by admins only.
   { id: 'wholesale_cost', es: 'Costo mayoreo', en: 'Wholesale cost' },
-  { id: 'markup', es: '% Aumento', en: '% Markup' },
+  { id: 'markup', es: 'Ganancia %', en: 'Markup %' },
   { id: 'margin', es: '% Margen', en: '% Margin' },
   { id: 'stock_quantity', es: 'Stock', en: 'Stock' },
   { id: 'size', es: 'Medida', en: 'Size' },
@@ -116,18 +118,62 @@ async function saveCost(product: any, event: Event) {
   const next = rawValue === '' ? null : Number(rawValue)
   if (next != null && !Number.isFinite(next)) return
   if (next === costOf(product)) return
+  const failure = await storeCost(product, next)
+  if (failure) error.value = failure
+}
+
+/** Upsert one product's wholesale cost; returns an error message or null. */
+async function storeCost(product: any, next: number | null): Promise<string | null> {
   savingId.value = product.id
   error.value = ''
   const { error: costError } = await client
     .from('product_costs')
     .upsert({ product_id: product.id, wholesale_cost: next, updated_at: new Date().toISOString() })
   savingId.value = ''
-  if (costError) {
-    error.value = costError.message
-    return
-  }
+  if (costError) return costError.message
   costs.value = { ...costs.value, [product.id]: next }
   message.value = es.value ? 'Costo guardado' : 'Cost saved'
+  return null
+}
+
+// ---------- Ganancia % popup (same one as Inventario) ----------
+const simulated = ref<any | null>(null)
+const simSaving = ref(false)
+const simError = ref<string | null>(null)
+watch(simulated, () => { simError.value = null })
+
+const simulatedTarget = computed((): MarkupTarget | null => {
+  const product = simulated.value
+  if (!product) return null
+  const price = Number(product.price) || null
+  const cost = costOf(product)
+  return {
+    title: `${product.name || ''}${product.size ? ` · ${product.size}` : ''}`,
+    subtitle: [product.sku ? `#${product.sku}` : '', product.brand, product.proveedor].filter(Boolean).join(' · '),
+    unitCost: cost,
+    price,
+    markup: cost && price ? price / cost - 1 : null,
+    stock: Number(product.stock_quantity) || 0,
+    source: 'shop',
+  }
+})
+
+async function applySimulatedPrice(price: number) {
+  const product = simulated.value
+  if (!product) return
+  simSaving.value = true
+  await savePatch(product, { price })
+  simSaving.value = false
+  if (error.value) simError.value = error.value
+  else simulated.value = null
+}
+
+async function saveSimulatedCost(cost: number | null) {
+  const product = simulated.value
+  if (!product) return
+  simSaving.value = true
+  simError.value = await storeCost(product, cost)
+  simSaving.value = false
 }
 
 type ColumnId = (typeof COLUMNS)[number]['id']
@@ -189,6 +235,30 @@ watch(categories, (list) => {
   }
 })
 const brand = ref('all')
+/** Proveedor filter: a normalized key, so "Tio Kong" and "Tío Kong" are one supplier. */
+const supplier = ref('all')
+const NO_SUPPLIER = '__none__'
+const searchOpen = ref(false)
+const searchInput = ref<HTMLInputElement | null>(null)
+
+function supplierKey(value: unknown) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+async function toggleSearch() {
+  if (searchOpen.value && !query.value) {
+    searchOpen.value = false
+    return
+  }
+  searchOpen.value = true
+  await nextTick()
+  searchInput.value?.focus()
+}
+
+function closeSearch() {
+  query.value = ''
+  searchOpen.value = false
+}
 const priceMin = ref('')
 const priceMax = ref('')
 const message = ref('')
@@ -366,6 +436,27 @@ function fieldClass(id: ColumnId) {
   return 'w-full min-w-[5rem] bg-transparent px-1 py-0.5 text-xs text-gray-900'
 }
 
+/** Suppliers in the products, labelled with their most used spelling, A–Z. */
+const suppliers = computed(() => {
+  const groups = new Map<string, Map<string, number>>()
+  for (const product of props.products) {
+    const name = String(product.proveedor || '').trim()
+    const key = supplierKey(name)
+    if (!key) continue
+    const spellings = groups.get(key) || new Map<string, number>()
+    spellings.set(name, (spellings.get(name) || 0) + 1)
+    groups.set(key, spellings)
+  }
+  return [...groups.entries()]
+    .map(([key, spellings]) => {
+      const sorted = [...spellings.entries()].sort((a, b) => b[1] - a[1])
+      return { key, label: sorted[0]![0], count: sorted.reduce((sum, [, n]) => sum + n, 0) }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, 'es'))
+})
+
+const noSupplierCount = computed(() => props.products.filter(p => !supplierKey(p.proveedor)).length)
+
 const brands = computed(() => {
   const names = new Set<string>()
   for (const product of props.products) {
@@ -384,6 +475,9 @@ const rows = computed(() => {
       if (product.category) return false
     } else if (category.value !== 'all' && product.category !== category.value) return false
     if (brand.value !== 'all' && String(product.brand || '') !== brand.value) return false
+    if (supplier.value === NO_SUPPLIER) {
+      if (supplierKey(product.proveedor)) return false
+    } else if (supplier.value !== 'all' && supplierKey(product.proveedor) !== supplier.value) return false
     const price = Number(product.price) || 0
     if (min != null && Number.isFinite(min) && price < min) return false
     if (max != null && Number.isFinite(max) && price > max) return false
@@ -642,8 +736,8 @@ function exportCsv() {
     >
       <template v-if="costsState === 'ready'">
         {{ es
-          ? '🔒 Vista Proveedor: solo administradores pueden ver estos costos. % Aumento = (precio − costo) ÷ costo · % Margen = (precio − costo) ÷ precio.'
-          : '🔒 Supplier view: only admins can see these costs. % Markup = (price − cost) ÷ cost · % Margin = (price − cost) ÷ price.' }}
+          ? '🔒 Vista Proveedor: solo administradores pueden ver estos costos. Ganancia % = (precio − costo) ÷ costo · % Margen = (precio − costo) ÷ precio. Toca la Ganancia % para simular y aplicar otro precio.'
+          : '🔒 Supplier view: only admins can see these costs. Markup % = (price − cost) ÷ cost · % Margin = (price − cost) ÷ price. Tap the Markup % to try and apply another price.' }}
       </template>
       <template v-else-if="costsState === 'missing'">
         {{ es
@@ -656,20 +750,51 @@ function exportCsv() {
       <template v-else>{{ es ? 'Cargando costos…' : 'Loading costs…' }}</template>
     </div>
 
-    <div v-if="filtersOpen" class="grid md:grid-cols-2 lg:grid-cols-4 gap-2">
-      <input v-model="query" type="search" class="px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm" :placeholder="es ? 'Buscar' : 'Search'">
-      <select v-model="category" class="px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm">
+    <div v-if="filtersOpen" class="flex flex-wrap items-center gap-2">
+      <select
+        v-model="supplier"
+        :aria-label="es ? 'Proveedor' : 'Supplier'"
+        class="min-w-[10rem] flex-1 px-3 py-2 rounded-xl bg-gray-900 border text-sm"
+        :class="supplier !== 'all' ? 'border-acid text-acid' : 'border-gray-700'"
+      >
+        <option value="all">{{ es ? 'Todos los proveedores' : 'All suppliers' }}</option>
+        <option v-for="option in suppliers" :key="option.key" :value="option.key">{{ option.label }} ({{ option.count }})</option>
+        <option v-if="noSupplierCount" :value="NO_SUPPLIER">{{ es ? 'Sin proveedor' : 'No supplier' }} ({{ noSupplierCount }})</option>
+      </select>
+      <select v-model="category" :aria-label="es ? 'Categoría' : 'Category'" class="min-w-[10rem] flex-1 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm">
         <option value="all">{{ es ? 'Todas las categorías' : 'All categories' }}</option>
         <option v-for="option in categories" :key="option.id" :value="option.id">{{ es ? option.name_es : option.name_en }}</option>
         <option :value="NO_CATEGORY">⚠ {{ es ? 'Sin categoría' : 'No category' }} ({{ uncategorizedCount }})</option>
       </select>
-      <select v-model="brand" class="px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm">
+      <select v-model="brand" :aria-label="es ? 'Marca' : 'Brand'" class="min-w-[10rem] flex-1 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm">
         <option value="all">{{ es ? 'Todas las marcas' : 'All brands' }}</option>
         <option v-for="name in brands" :key="name" :value="name">{{ name }}</option>
       </select>
-      <div class="flex gap-2">
-        <input v-model="priceMin" type="number" min="0" class="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm" :placeholder="es ? 'Precio mín' : 'Min price'">
-        <input v-model="priceMax" type="number" min="0" class="w-full px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm" :placeholder="es ? 'Precio máx' : 'Max price'">
+      <input v-model="priceMin" type="number" min="0" :aria-label="es ? 'Precio mínimo' : 'Min price'" class="w-28 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm" :placeholder="es ? 'Precio mín' : 'Min price'">
+      <input v-model="priceMax" type="number" min="0" :aria-label="es ? 'Precio máximo' : 'Max price'" class="w-28 px-3 py-2 rounded-xl bg-gray-900 border border-gray-700 text-sm" :placeholder="es ? 'Precio máx' : 'Max price'">
+      <div class="flex items-center gap-1">
+        <input
+          v-if="searchOpen || query"
+          ref="searchInput"
+          v-model="query"
+          type="search"
+          :aria-label="es ? 'Buscar' : 'Search'"
+          class="w-52 px-3 py-2 rounded-xl bg-gray-900 border border-acid text-sm"
+          :placeholder="es ? 'Buscar nombre, ID, marca…' : 'Search name, ID, brand…'"
+          @keydown.esc="closeSearch"
+        >
+        <button
+          type="button"
+          class="flex h-10 w-10 items-center justify-center rounded-xl border text-sm"
+          :class="query ? 'border-acid text-acid' : 'border-gray-700 text-gray-300 hover:text-white'"
+          :aria-label="es ? 'Buscar' : 'Search'"
+          :aria-expanded="searchOpen || Boolean(query)"
+          @click="toggleSearch"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><path stroke-linecap="round" d="M20 20l-3.5-3.5" />
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -825,10 +950,21 @@ function exportCsv() {
                   @blur="saveCost(product, $event)"
                 >
               </span>
+              <button
+                v-else-if="column.id === 'markup'"
+                type="button"
+                class="rounded px-1.5 py-0.5 text-xs tabular-nums underline decoration-dotted underline-offset-4 hover:bg-[#fde68a]"
+                :class="percentClass(markupOf(product))"
+                :disabled="costsState !== 'ready'"
+                :title="es ? 'Simular otro % de ganancia' : 'Try another markup'"
+                @click="simulated = product"
+              >
+                {{ markupOf(product) == null ? (es ? 'calcular' : 'set') : cellValue(product, column.id) }}
+              </button>
               <span
-                v-else-if="column.id === 'markup' || column.id === 'margin'"
+                v-else-if="column.id === 'margin'"
                 class="text-xs tabular-nums"
-                :class="percentClass(column.id === 'markup' ? markupOf(product) : marginOf(product))"
+                :class="percentClass(marginOf(product))"
               >
                 {{ cellValue(product, column.id) }}
               </span>
@@ -887,6 +1023,16 @@ function exportCsv() {
         </tbody>
       </table>
     </div>
+    <AdminMarkupSimulator
+      :target="simulatedTarget"
+      :saving="simSaving"
+      :error="simError"
+      cost-editable
+      @close="simulated = null"
+      @apply="applySimulatedPrice($event.price)"
+      @save-cost="saveSimulatedCost"
+    />
+
     <p class="text-[11px] text-gray-500">
       {{ es
         ? 'Los cambios se guardan al salir de la celda. El CSV exporta las filas filtradas y las columnas visibles.'

@@ -43,6 +43,11 @@ export interface InventoryItem {
   firstSeenAt?: string | null
   /** True for lines that already existed when tracking started (real date unknown). */
   baseline?: boolean
+  /**
+   * Set by the server when the price was changed in the app: `price` and `markup` then hold the
+   * app's values and these keep the Excel's.
+   */
+  appPrice?: { at: string; excelPrice: number | null; excelMarkup: number | null } | null
 }
 
 export type InventoryMovementKind = 'added' | 'removed' | 'sold' | 'restock' | 'adjust' | 'price'
@@ -70,6 +75,8 @@ export interface InventoryResponse {
   sheets: string[]
   /** What this read changed (movements logged now); null without tracking. */
   synced: InventorySyncResult | null
+  /** False until supabase/migrations/add_inventory_price_overrides.sql has run. */
+  appPrices: boolean
 }
 
 export interface InventorySyncResult {

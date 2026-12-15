@@ -12,6 +12,8 @@ import {
 } from '~/utils/inventory'
 import AdminInventoryReports from '~/components/admin/InventoryReports.vue'
 import AdminMarkupSimulator from '~/components/admin/MarkupSimulator.vue'
+import AdminOrderToShop from '~/components/admin/OrderToShop.vue'
+import type { MarkupTarget } from '~/utils/markupSimulator'
 import { catalogKey, matchesColumnQuery, matchesSupplierTypeFilter, supplierTypeGroups } from '~/utils/supplierCatalog'
 
 definePageMeta({
@@ -180,8 +182,67 @@ const recentlyAdded = computed(() =>
 const search = ref('')
 const stockFilter = ref<'' | 'in' | 'out'>('')
 const showShipping = ref(false)
+/** "Pasar pedido a tienda" dialog. */
+const orderToShopOpen = ref(false)
+
 /** Line open in the Ganancia % simulator. */
 const simulated = ref<InventoryItem | null>(null)
+const priceSaving = ref(false)
+const priceError = ref<string | null>(null)
+watch(simulated, () => { priceError.value = null })
+
+const simulatedTarget = computed((): MarkupTarget | null => {
+  const item = simulated.value
+  if (!item) return null
+  return {
+    title: `${item.description || item.brand}${item.size ? ` · ${item.size}` : ''}`,
+    subtitle: [item.supplier, item.brand, item.order].filter(Boolean).join(' · '),
+    unitCost: item.unitCost,
+    shipping: item.shippingPerUnit,
+    price: item.price,
+    markup: item.markup,
+    stock: item.stock,
+    pieces: item.pieces,
+    source: item.appPrice ? 'app' : 'excel',
+    excelPrice: item.appPrice?.excelPrice ?? null,
+    excelMarkup: item.appPrice?.excelMarkup ?? null,
+  }
+})
+
+/** Save (or with `clear`, remove) the app's price for the open line, then update that row. */
+async function savePrice(body: { price?: number; markup?: number; clear?: boolean }) {
+  const item = simulated.value
+  if (!item) return
+  priceSaving.value = true
+  priceError.value = null
+  try {
+    const { data: session } = await client.auth.getSession()
+    const token = session.session?.access_token
+    if (!token) throw new Error(es.value ? 'Sesión expirada' : 'Session expired')
+    await $fetch('/api/admin/inventory-price', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { key: item.key, ...body, markup: body.markup == null ? null : body.markup / 100 },
+    })
+    if (body.clear) {
+      if (item.appPrice) {
+        item.price = item.appPrice.excelPrice
+        item.markup = item.appPrice.excelMarkup
+      }
+      item.appPrice = null
+    } else {
+      item.appPrice = item.appPrice ?? { at: '', excelPrice: item.price, excelMarkup: item.markup }
+      item.appPrice.at = new Date().toISOString()
+      item.price = body.price ?? item.price
+      item.markup = body.markup == null ? null : body.markup / 100
+    }
+    simulated.value = null
+  } catch (e: any) {
+    priceError.value = e?.data?.message || e?.message || (es.value ? 'No se pudo guardar el precio' : 'Could not save the price')
+  } finally {
+    priceSaving.value = false
+  }
+}
 /** Same grouped "proveedor → tipo" filter as Catálogo. */
 const supplierTypeFilter = ref('')
 const supplierGroups = computed(() => supplierTypeGroups(products.value))
@@ -478,6 +539,17 @@ onMounted(async () => {
       :subtitle="es ? 'Historial de compras de todos los proveedores' : 'Purchase history from every supplier'"
     >
       <template #actions>
+        <button
+          type="button"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-700 text-sm font-bold text-white hover:border-gold-400 disabled:opacity-60"
+          :disabled="!data"
+          @click="orderToShopOpen = true"
+        >
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9l1.5-5h15L21 9M3 9h18M3 9v11h18V9M9 13h6" />
+          </svg>
+          {{ es ? 'Pasar pedido a tienda' : 'Move order to shop' }}
+        </button>
         <button
           type="button"
           class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gold-400 text-sm font-bold text-black hover:bg-gold-300 disabled:opacity-60"
@@ -799,7 +871,15 @@ onMounted(async () => {
                   >
                     {{ display(item, column.id) }}
                   </button>
-                  <template v-else>{{ display(item, column.id) }}</template>
+                  <template v-else>
+                    <span
+                      v-if="column.id === 'price' && item.appPrice"
+                      class="mr-1 rounded bg-gold-400/15 px-1 py-px align-middle font-sans text-[10px] font-bold uppercase text-gold-400"
+                      :title="es
+                        ? `Precio puesto en la app. En el Excel: ${money(item.appPrice.excelPrice)}`
+                        : `Price set in the app. In the sheet: ${money(item.appPrice.excelPrice)}`"
+                    >app</span>{{ display(item, column.id) }}
+                  </template>
                 </td>
               </tr>
               <tr v-if="!tableRows.length">
@@ -812,6 +892,14 @@ onMounted(async () => {
         </div>
       </template>
     </div>
-    <AdminMarkupSimulator :item="simulated" @close="simulated = null" />
+    <AdminOrderToShop v-model:open="orderToShopOpen" :items="items" />
+    <AdminMarkupSimulator
+      :target="simulatedTarget"
+      :saving="priceSaving"
+      :error="priceError"
+      @close="simulated = null"
+      @apply="savePrice({ price: $event.price, markup: $event.markup })"
+      @revert="savePrice({ clear: true })"
+    />
   </div>
 </template>

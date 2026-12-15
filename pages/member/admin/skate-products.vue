@@ -111,6 +111,8 @@ const emptyForm = () => ({
   size: '',
   proveedor: '',
   comentarios: '',
+  /** Admin only: saved to product_costs, never to products (the shop reads products publicly). */
+  wholesale_cost: '' as string | number,
   category: (dbCategoryOptions.value[0]?.id || '') as ProductCategory,
   price: 0,
   stock_quantity: 0,
@@ -119,6 +121,41 @@ const emptyForm = () => ({
 })
 
 const form = ref(emptyForm())
+
+/** Cost as loaded when the dialog opened, to save product_costs only when it changed. */
+const loadedCost = ref<number | null>(null)
+const costNotice = ref<string | null>(null)
+
+function parseCost(value: string | number): number | null {
+  const raw = String(value ?? '').replace(/[^0-9.]/g, '')
+  if (raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+/** Live Ganancia % under the Precio mayoreo field. */
+const formProfit = computed(() => {
+  const cost = parseCost(form.value.wholesale_cost)
+  const price = Number(form.value.price) || 0
+  if (!cost || !price) return null
+  return { markup: Math.round((price / cost - 1) * 100), perPiece: price - cost, margin: Math.round(((price - cost) / price) * 100) }
+})
+
+async function loadFormCost(productId: string) {
+  const { data, error } = await client.from('product_costs').select('wholesale_cost').eq('product_id', productId).maybeSingle()
+  if (error) {
+    costNotice.value = /does not exist|schema cache/i.test(error.message) || error.code === '42P01'
+      ? (es.value ? 'Para guardar el precio de mayoreo, corre supabase/migrations/add_product_costs.sql.' : 'To store the wholesale price, run supabase/migrations/add_product_costs.sql.')
+      : error.message
+    return
+  }
+  // The dialog may have moved to another product while this loaded.
+  if (editingId.value !== productId) return
+  const cost = data?.wholesale_cost == null ? null : Number(data.wholesale_cost)
+  loadedCost.value = cost
+  // Keep anything typed while this loaded.
+  if (form.value.wholesale_cost === '') form.value.wholesale_cost = cost == null ? '' : cost
+}
 
 const autoDescriptionPreview = computed(() =>
   buildAutoProductDescription({
@@ -424,6 +461,8 @@ function openCreate() {
   editingId.value = null
   form.value = emptyForm()
   form.value.sku = nextNumericProductId(products.value.map(p => p.sku))
+  loadedCost.value = null
+  costNotice.value = null
   productImages.value = []
   formError.value = null
   panelOpen.value = true
@@ -439,6 +478,7 @@ function openEdit(product: any) {
     size: product.size || '',
     proveedor: product.proveedor || '',
     comentarios: product.comentarios || '',
+    wholesale_cost: '',
     category: product.category || '',
     price: Number(product.price) || 0,
     stock_quantity: Number(product.stock_quantity) || 0,
@@ -447,6 +487,9 @@ function openEdit(product: any) {
   }
   productImages.value = Array.isArray(product.images) ? [...product.images] : []
   formError.value = null
+  loadedCost.value = null
+  costNotice.value = null
+  void loadFormCost(product.id)
   panelOpen.value = true
 }
 
@@ -580,21 +623,35 @@ async function saveProduct() {
       updated_at: new Date().toISOString(),
     }
 
-    if (editingId.value) {
-      const { error } = await client.from('products').update(payload).eq('id', editingId.value)
+    let productId = editingId.value
+    if (productId) {
+      const { error } = await client.from('products').update(payload).eq('id', productId)
       if (error) throw error
     } else {
-      const { error } = await client.from('products').insert({
+      const { data: created, error } = await client.from('products').insert({
         ...payload,
         min_stock_level: 0,
         max_stock_level: 9999,
-      })
+      }).select('id').single()
       if (error) throw error
+      productId = (created as { id: string }).id
+    }
+
+    // The cost is saved after the product: a failure here keeps the product and says so.
+    const cost = parseCost(form.value.wholesale_cost)
+    let costFailed: string | null = null
+    if (productId && cost !== loadedCost.value) {
+      const { error } = await client
+        .from('product_costs')
+        .upsert({ product_id: productId, wholesale_cost: cost, updated_at: new Date().toISOString() })
+      if (error) costFailed = error.message
     }
 
     await fetchProducts()
     closePanel()
-    bulkMessage.value = es.value ? 'Producto guardado.' : 'Product saved.'
+    bulkMessage.value = costFailed
+      ? (es.value ? `Producto guardado, pero el precio de mayoreo no: ${costFailed}` : `Product saved, but not the wholesale price: ${costFailed}`)
+      : (es.value ? 'Producto guardado.' : 'Product saved.')
   } catch (e: any) {
     console.error(e)
     formError.value = e?.message || (es.value ? 'No se pudo guardar.' : 'Could not save.')
@@ -1589,14 +1646,38 @@ const productPhotoUploadHint = computed(() =>
               <p class="text-xs font-bold text-amber-200/90">
                 {{ es ? 'Solo admin (no se muestra en la tienda)' : 'Admin only (not shown in the shop)' }}
               </p>
-              <div>
-                <label class="block text-xs text-gray-400 mb-1">Proveedor</label>
-                <input
-                  v-model="form.proveedor"
-                  type="text"
-                  class="w-full px-3 py-2.5 rounded-xl bg-gray-900 border border-gray-700 text-white text-sm"
-                />
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label for="form-proveedor" class="block text-xs text-gray-400 mb-1">Proveedor</label>
+                  <input
+                    id="form-proveedor"
+                    v-model="form.proveedor"
+                    type="text"
+                    class="w-full px-3 py-2.5 rounded-xl bg-gray-900 border border-gray-700 text-white text-sm"
+                  />
+                </div>
+                <div>
+                  <label for="form-wholesale" class="block text-xs text-gray-400 mb-1">
+                    {{ es ? 'Precio mayoreo (MXN)' : 'Wholesale price (MXN)' }}
+                  </label>
+                  <input
+                    id="form-wholesale"
+                    v-model="form.wholesale_cost"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    :placeholder="es ? 'Costo por pieza' : 'Cost per piece'"
+                    class="w-full px-3 py-2.5 rounded-xl bg-gray-900 border border-gray-700 text-white text-sm"
+                  />
+                </div>
               </div>
+              <p v-if="formProfit" class="text-xs text-gray-400">
+                {{ es ? 'Ganancia' : 'Markup' }}
+                <span class="font-bold" :class="formProfit.perPiece >= 0 ? 'text-emerald-300' : 'text-red-300'">{{ formProfit.markup }}%</span>
+                · {{ es ? 'ganas' : 'profit' }} ${{ formProfit.perPiece.toLocaleString('es-MX') }} {{ es ? 'por pieza' : 'per piece' }}
+                ({{ formProfit.margin }}% {{ es ? 'del precio' : 'of the price' }})
+              </p>
+              <p v-if="costNotice" class="text-xs text-amber-200">{{ costNotice }}</p>
               <div>
                 <label class="block text-xs text-gray-400 mb-1">Comentarios</label>
                 <textarea
