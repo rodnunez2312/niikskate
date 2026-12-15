@@ -55,11 +55,11 @@ export default defineNuxtConfig({
         { name: 'theme-color', content: '#000000' },
       ],
       link: [
-        { rel: 'icon', type: 'image/x-icon', sizes: '16x16 32x32 48x48', href: '/favicon.ico?v=2' },
-        { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32.png?v=2' },
-        { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/icons/icon-192.png?v=2' },
-        { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png?v=2' },
-        { rel: 'manifest', href: '/manifest.json?v=2' },
+        { rel: 'icon', type: 'image/x-icon', sizes: '16x16 32x32 48x48', href: '/favicon.ico?v=3' },
+        { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/favicon-32.png?v=3' },
+        { rel: 'icon', type: 'image/png', sizes: '192x192', href: '/icons/icon-192.png?v=3' },
+        { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png?v=3' },
+        { rel: 'manifest', href: '/manifest.json?v=3' },
       ],
     },
     pageTransition: { name: 'page' },
@@ -107,6 +107,13 @@ export default defineNuxtConfig({
     /** Meta Graph: Facebook Page feed with full_picture (optional) */
     metaFacebookPageToken: process.env.META_FACEBOOK_PAGE_TOKEN || '',
     metaFacebookPageId: process.env.META_FACEBOOK_PAGE_ID || '',
+    /**
+     * Google Sheet (or Drive .xlsx) behind the admin supplier catalog. Kept server-side:
+     * anyone with the file ID can read the wholesale prices while the file is link-shared.
+     */
+    supplierCatalogSheetId: process.env.SUPPLIER_CATALOG_SHEET_ID || '',
+    // Inventory handed to Deshuesadero on 30 Nov 2025: starting point of the first report.
+    deshuesaderoSheetId: process.env.DESHUESADERO_SHEET_ID || '1p2ZFTLRWpkoO17HnRLOUeCdIYkcfSnRb',
     /** Server-only deploy info (admin API); set at build on Vercel. */
     appBuildShaShort: appBuildMeta.shaShort,
     appBuildShaFull: appBuildMeta.shaFull,

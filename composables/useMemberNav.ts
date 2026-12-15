@@ -248,6 +248,20 @@ export function useMemberNav() {
             path: '/member/admin/skate-products',
             icon: 'store',
             adminOnly: true,
+            children: [
+              {
+                name: es.value ? 'Catálogo' : 'Catalog',
+                path: '/member/admin/skate-catalog',
+                icon: 'clipboard',
+                adminOnly: true,
+              },
+              {
+                name: es.value ? 'Inventario' : 'Inventory',
+                path: '/member/admin/skate-inventory',
+                icon: 'chart',
+                adminOnly: true,
+              },
+            ],
           },
           {
             name: 'Skateramps',
