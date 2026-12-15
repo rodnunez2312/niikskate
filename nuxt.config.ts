@@ -1,5 +1,6 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 
+import { fileURLToPath } from 'node:url'
 import { resolveAppBuildMeta } from './server/utils/appBuildMeta'
 
 // OneDrive / cloud-sync folders: native FS watchers often fire bogus delete events on
@@ -133,6 +134,9 @@ export default defineNuxtConfig({
 
   // Nitro configuration
   nitro: {
+    // Use the ES build of xlsx on the server. The CommonJS one requires dist/cpexcel.js,
+    // which the Vercel bundle cannot find at runtime.
+    alias: { xlsx: fileURLToPath(new URL('./node_modules/xlsx/xlsx.mjs', import.meta.url)) },
     prerender: {
       crawlLinks: false,
       routes: ['/'],
